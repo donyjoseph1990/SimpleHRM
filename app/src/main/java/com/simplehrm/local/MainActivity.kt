@@ -59,6 +59,7 @@ import com.simplehrm.local.data.local.CompanyProfileEntity
 import com.simplehrm.local.data.local.DocumentOwnerType
 import com.simplehrm.local.ui.theme.SimpleHrmTheme
 import com.simplehrm.local.ui.theme.StatusColors
+import com.simplehrm.local.update.AppUpdateHost
 import com.simplehrm.local.worker.ExpiryNotificationWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             SimpleHrmTheme {
+                AppUpdateHost()
                 SimpleHrmApp(
                     db = db,
                     requestedTab = requestedTab,
@@ -213,7 +215,7 @@ private fun SimpleHrmApp(
                         )
                         if (selectedTab == HrmTab.HOME) {
                             Text(
-                                text = "Local HRM • Offline",
+                                text = "Local HRM • Offline • v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

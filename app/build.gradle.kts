@@ -7,6 +7,22 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val appVersionCode = System.getenv("AUTO_VERSION_CODE")
+    ?.toIntOrNull()
+    ?.coerceAtLeast(1)
+    ?: 1
+val appVersionName = System.getenv("AUTO_VERSION_NAME")
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.$appVersionCode"
+
+val debugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
+val debugKeystorePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")
+val debugKeyAlias = System.getenv("DEBUG_KEY_ALIAS")
+val hasDebugSigning = !debugKeystorePath.isNullOrBlank() &&
+    file(debugKeystorePath).exists() &&
+    !debugKeystorePassword.isNullOrBlank() &&
+    !debugKeyAlias.isNullOrBlank()
+
 val keystorePath = System.getenv("KEYSTORE_PATH")
 val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("KEY_ALIAS")
@@ -25,8 +41,8 @@ android {
         applicationId = "com.simplehrm.local"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         vectorDrawables {
             useSupportLibrary = true
@@ -34,6 +50,14 @@ android {
     }
 
     signingConfigs {
+        if (hasDebugSigning) {
+            getByName("debug") {
+                storeFile = file(debugKeystorePath!!)
+                storePassword = debugKeystorePassword
+                keyAlias = debugKeyAlias
+                keyPassword = debugKeystorePassword
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystorePath!!)
