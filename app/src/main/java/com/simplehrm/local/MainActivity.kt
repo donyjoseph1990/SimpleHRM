@@ -60,6 +60,10 @@ import com.simplehrm.local.data.local.DocumentOwnerType
 import com.simplehrm.local.ui.theme.SimpleHrmTheme
 import com.simplehrm.local.ui.theme.StatusColors
 import com.simplehrm.local.update.AppUpdateHost
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.rememberCoroutineScope
+import com.simplehrm.local.ui.screens.CompanySettingsDialog
 import com.simplehrm.local.worker.ExpiryNotificationWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -173,6 +177,25 @@ private fun SimpleHrmApp(
     }
 
     val profile by profileFlow.collectAsStateWithLifecycle(initialValue = null)
+    val settingsScope = rememberCoroutineScope()
+    var showCompanySettings by remember { mutableStateOf(false) }
+    if (showCompanySettings) {
+        CompanySettingsDialog(
+            currentProfile = profile ?: CompanyProfileEntity(),
+            onDismiss = { showCompanySettings = false },
+            onSave = { updated ->
+                showCompanySettings = false
+                settingsScope.launch(Dispatchers.IO) {
+                    db.companyProfileDao().upsert(updated)
+                    ExpiryNotificationWorker.scheduleDailyCheck(
+                        context = context.applicationContext,
+                        hour = updated.notificationHour,
+                        minute = updated.notificationMinute
+                    )
+                }
+            }
+        )
+    }
     val activeStaff by activeStaffFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeVehicles by activeVehiclesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val allDocuments by allDocumentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -222,6 +245,14 @@ private fun SimpleHrmApp(
                         }
                     }
                 },
+                    actions = {
+                        IconButton(onClick = { showCompanySettings = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Company Settings"
+                            )
+                        }
+                    },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
