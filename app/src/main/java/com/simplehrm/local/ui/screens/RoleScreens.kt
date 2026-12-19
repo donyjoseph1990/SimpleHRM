@@ -130,7 +130,7 @@ fun AdminHomeTab(
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Docs <=30d / Exp", expiringCount.toString(), Modifier.weight(1f), alert = expiringCount > 0)
+                StatTile("Expiring Docs", expiringCount.toString(), Modifier.weight(1f), alert = expiringCount > 0)
                 StatTile("Pending Leaves", pendingLeaves.size.toString(), Modifier.weight(1f), alert = pendingLeaves.isNotEmpty())
             }
         }
@@ -252,6 +252,7 @@ fun AdminDocsTab(data: CloudSyncData, onEditDoc: (CloudDocument) -> Unit) {
                     }
                     Text("${if (doc.ownerType == "STAFF") "TEAM" else doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                     Text("Issue: ${doc.issueDate ?: "-"} • Expiry: ${doc.expiryDate ?: "-"}", style = MaterialTheme.typography.bodySmall)
+                    PdfAttachRow(doc)
                 }
             }
         }
@@ -407,6 +408,7 @@ fun StaffDocsTab(data: CloudSyncData) {
                     }
                     Text("${if (doc.ownerType == "STAFF") "TEAM" else doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                     Text("Expiry: ${doc.expiryDate ?: "-"}", style = MaterialTheme.typography.bodySmall)
+                    PdfAttachRow(doc)
                 }
             }
         }

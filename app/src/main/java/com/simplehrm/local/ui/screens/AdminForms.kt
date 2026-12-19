@@ -3,6 +3,16 @@ package com.simplehrm.local.ui.screens
 import android.app.Activity
 import android.content.Intent
 import android.provider.ContactsContract
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -219,6 +229,25 @@ fun StaffLoginDialog(
     )
 }
 
+
+@Composable
+private fun SelectDropdownField(
+    label: String, value: String, options: List<String>, onSelected: (String) -> Unit, modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedTextField(
+            value = value, onValueChange = {}, readOnly = true, singleLine = true, label = { Text(label) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(Modifier.matchParentSize().clickable { expanded = true })
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 280.dp)) {
+            options.forEach { opt -> DropdownMenuItem(text = { Text(opt) }, onClick = { expanded = false; onSelected(opt) }) }
+        }
+    }
+}
+
 @Composable
 fun VehicleFormDialog(
     existing: CloudVehicle?, staffList: List<CloudStaff>, token: String,
@@ -226,22 +255,49 @@ fun VehicleFormDialog(
 ) {
     val scope = rememberCoroutineScope()
     val activeStaff = remember(staffList) { staffList.filter { !it.isArchived } }
-    var name by remember { mutableStateOf(existing?.vehicleName ?: "") }
-    var plate by remember { mutableStateOf(existing?.plateNumber ?: "") }
+    val parsed = remember(existing?.id, existing?.vehicleName) { VehicleCatalog.parseExisting(existing?.vehicleName) }
+    var brand by remember { mutableStateOf(parsed.brand) }
+    var model by remember { mutableStateOf(parsed.model) }
+    var customBrand by remember { mutableStateOf(parsed.customBrand) }
+    var customModel by remember { mutableStateOf(parsed.customModel) }
+    var plate by remember { mutableStateOf((existing?.plateNumber ?: "").uppercase(Locale.US)) }
     var year by remember { mutableStateOf(existing?.modelYear?.toString() ?: "") }
     var assignedId by remember { mutableStateOf<Long?>(existing?.assignedStaffId) }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var archived by remember { mutableStateOf(existing?.isArchived ?: false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    val modelOptions = remember(brand) { VehicleCatalog.modelsByBrand[brand] ?: listOf("Other") }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(if (existing == null) "Add Vehicle" else "Edit Vehicle") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Vehicle Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(plate, { plate = it }, label = { Text("Plate Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                SelectDropdownField("Vehicle Brand *", brand, VehicleCatalog.brands, { picked ->
+                    brand = picked
+                    model = (VehicleCatalog.modelsByBrand[picked] ?: listOf("Other")).firstOrNull() ?: "Other"
+                    if (picked != "Other") customBrand = ""
+                    if (model != "Other") customModel = ""
+                }, Modifier.fillMaxWidth())
+                if (brand == "Other") {
+                    OutlinedTextField(customBrand, { customBrand = it }, label = { Text("Enter Brand Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    SelectDropdownField("Model *", model, modelOptions, { picked ->
+                        model = picked
+                        if (picked != "Other") customModel = ""
+                    }, Modifier.fillMaxWidth())
+                }
+                if (model == "Other") {
+                    OutlinedTextField(customModel, { customModel = it }, label = { Text(if (brand == "Other") "Model (optional)" else "Enter Model Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                OutlinedTextField(
+                    value = plate,
+                    onValueChange = { raw -> plate = raw.uppercase(Locale.US).filter { ch -> ch.isLetterOrDigit() || ch == ' ' || ch == '-' }.take(20) },
+                    label = { Text("Plate Number *") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(year, { year = it.filter(Char::isDigit).take(4) }, label = { Text("Model Year") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 Text("Assign to Team Member", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -260,11 +316,16 @@ fun VehicleFormDialog(
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
         confirmButton = {
             Button(enabled = !busy, onClick = {
-                if (name.isBlank() || plate.isBlank()) { err = "Vehicle name and plate are required."; return@Button }
+                val finalName = if (brand == "Other") listOf(customBrand.trim(), customModel.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+                else if (model == "Other") (if (customModel.trim().isEmpty()) "" else "$brand ${customModel.trim()}")
+                else "$brand $model"
+                val finalPlate = plate.trim().uppercase(Locale.US)
+                if (finalName.isBlank()) { err = "Select vehicle brand and model."; return@Button }
+                if (finalPlate.isBlank()) { err = "Plate number is required."; return@Button }
                 busy = true; err = null
                 scope.launch {
                     val body = JSONObject()
-                        .put("vehicleName", name.trim()).put("plateNumber", plate.trim())
+                        .put("vehicleName", finalName).put("plateNumber", finalPlate)
                         .put("modelYear", year.toIntOrNull() ?: JSONObject.NULL)
                         .put("assignedStaffId", assignedId ?: JSONObject.NULL)
                         .put("isArchived", archived)
@@ -285,18 +346,36 @@ fun DocumentFormDialog(
     existing: CloudDocument?, staffList: List<CloudStaff>, vehicleList: List<CloudVehicle>, token: String,
     onDismiss: () -> Unit, onSaved: (CloudDocument?, Long?) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activeStaff = remember(staffList) { staffList.filter { !it.isArchived } }
     val activeVehicles = remember(vehicleList) { vehicleList.filter { !it.isArchived } }
-    var ownerType by remember { mutableStateOf(existing?.ownerType ?: "STAFF") }
-    var ownerId by remember { mutableStateOf(existing?.ownerId ?: activeStaff.firstOrNull()?.id ?: 0L) }
+    var ownerType by remember { mutableStateOf(existing?.ownerType ?: "COMPANY") }
+    var ownerId by remember { mutableStateOf(existing?.ownerId ?: 0L) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var docNo by remember { mutableStateOf(existing?.documentNumber ?: "") }
     var issueDate by remember { mutableStateOf(existing?.issueDate ?: "") }
     var expiryDate by remember { mutableStateOf(existing?.expiryDate ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var pickedPdf by remember { mutableStateOf<DocPdfHelper.PickedPdf?>(null) }
+    var existingFileName by remember { mutableStateOf(existing?.originalFileName) }
+    var removeFile by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        DocPdfHelper.validatePdf(context, uri)
+            .onSuccess { pdf -> pickedPdf = pdf; removeFile = false; err = null }
+            .onFailure { e -> err = e.message ?: "Invalid PDF file." }
+    }
+    val titleLabel = when (ownerType) {
+        "COMPANY" -> "Title (CR/VAT/License) *"
+        "VEHICLE" -> "Title (Istimara/Insurance/MVPI) *"
+        else -> "Title (Iqama/Passport/Visa) *"
+    }
+    val shownFile = pickedPdf?.let { "${it.name} (${DocPdfHelper.formatSize(it.sizeBytes)})" }
+        ?: if (!removeFile) existingFileName else null
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -304,10 +383,10 @@ fun DocumentFormDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("STAFF", "VEHICLE", "COMPANY").forEach { t ->
-                        PillOption(if (t == "STAFF") "TEAM" else t, ownerType == t) {
-                            ownerType = t
-                            ownerId = when (t) {
+                    listOf("COMPANY" to "COMPANY", "STAFF" to "TEAM", "VEHICLE" to "VEHICLE").forEach { (code, label) ->
+                        PillOption(label, ownerType == code) {
+                            ownerType = code
+                            ownerId = when (code) {
                                 "STAFF" -> activeStaff.firstOrNull()?.id ?: 0L
                                 "VEHICLE" -> activeVehicles.firstOrNull()?.id ?: 0L
                                 else -> 0L
@@ -324,17 +403,32 @@ fun DocumentFormDialog(
                         activeVehicles.forEach { v -> PillOption("${v.vehicleName} (${v.plateNumber})", ownerId == v.id) { ownerId = v.id } }
                     }
                 }
-                OutlinedTextField(title, { title = it }, label = { Text("Title (Iqama/Passport/Istimara) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(title, { title = it }, label = { Text(titleLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(docNo, { docNo = it }, label = { Text("Document Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 DatePickerField("Issue Date", issueDate, { issueDate = it }, Modifier.fillMaxWidth(), allowClear = true)
                 DatePickerField("Expiry Date", expiryDate, { expiryDate = it }, Modifier.fillMaxWidth(), allowClear = true)
                 OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
+                Text("Attachment (PDF only • Max 5 MB)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        try { pdfLauncher.launch(arrayOf("application/pdf")) } catch (_: Exception) { err = "No file picker available." }
+                    }) { Text(if (shownFile == null) "Upload PDF" else "Change PDF") }
+                    if (shownFile != null) {
+                        TextButton(enabled = !busy, onClick = { pickedPdf = null; existingFileName = null; removeFile = true }) {
+                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                if (shownFile != null) {
+                    Text(shownFile, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text("PDF saved on this device; name synced to cloud.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (existing != null) {
                     TextButton(enabled = !busy, onClick = {
                         busy = true; err = null
                         scope.launch {
                             when (val r = CloudApi.deleteDocument(token, existing.id)) {
-                                is ApiResult.Ok -> onSaved(null, existing.id)
+                                is ApiResult.Ok -> { DocPdfHelper.removeUri(context, existing.id); onSaved(null, existing.id) }
                                 is ApiResult.Err -> err = r.message
                             }
                             busy = false
@@ -360,8 +454,17 @@ fun DocumentFormDialog(
                         .put("issueDate", issueDate.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                         .put("expiryDate", expiryDate.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                         .put("notes", notes.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                    when {
+                        pickedPdf != null -> body.put("originalFileName", pickedPdf!!.name).put("mimeType", "application/pdf")
+                        removeFile -> body.put("originalFileName", JSONObject.NULL).put("mimeType", JSONObject.NULL)
+                        existing != null -> body.put("originalFileName", existing.originalFileName ?: JSONObject.NULL).put("mimeType", existing.mimeType ?: JSONObject.NULL)
+                    }
                     when (val r = CloudApi.saveDocument(token, existing?.id, body)) {
-                        is ApiResult.Ok -> onSaved(r.data, null)
+                        is ApiResult.Ok -> {
+                            pickedPdf?.let { DocPdfHelper.saveUri(context, r.data.id, it.uri) }
+                            if (removeFile) DocPdfHelper.removeUri(context, r.data.id)
+                            onSaved(r.data, null)
+                        }
                         is ApiResult.Err -> err = r.message
                     }
                     busy = false
