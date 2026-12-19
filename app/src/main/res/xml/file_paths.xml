@@ -3,4 +3,5 @@
     <files-path
         name="documents"
         path="documents/" />
+    <cache-path name="cloud_docs" path="cloud_docs/" />
 </paths>

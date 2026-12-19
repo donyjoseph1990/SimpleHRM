@@ -350,6 +350,7 @@ fun DocumentFormDialog(
     val scope = rememberCoroutineScope()
     val activeStaff = remember(staffList) { staffList.filter { !it.isArchived } }
     val activeVehicles = remember(vehicleList) { vehicleList.filter { !it.isArchived } }
+    var savedDocId by remember { mutableStateOf(existing?.id) }
     var ownerType by remember { mutableStateOf(existing?.ownerType ?: "COMPANY") }
     var ownerId by remember { mutableStateOf(existing?.ownerId ?: 0L) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
@@ -361,6 +362,7 @@ fun DocumentFormDialog(
     var existingFileName by remember { mutableStateOf(existing?.originalFileName) }
     var removeFile by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var busyText by remember { mutableStateOf("Saving...") }
     var err by remember { mutableStateOf<String?>(null) }
 
     val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -372,14 +374,14 @@ fun DocumentFormDialog(
     val titleLabel = when (ownerType) {
         "COMPANY" -> "Title (CR/VAT/License) *"
         "VEHICLE" -> "Title (Istimara/Insurance/MVPI) *"
-        else -> "Title (Iqama/Passport/Visa) *"
+        else -> "Title (Iqama/Passport/Driver's License/National Address) *"
     }
     val shownFile = pickedPdf?.let { "${it.name} (${DocPdfHelper.formatSize(it.sizeBytes)})" }
         ?: if (!removeFile) existingFileName else null
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (existing == null) "Add Document" else "Edit Document") },
+        title = { Text(if (existing == null && savedDocId == null) "Add Document" else "Edit Document") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -421,14 +423,19 @@ fun DocumentFormDialog(
                 }
                 if (shownFile != null) {
                     Text(shownFile, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    Text("PDF saved on this device; name synced to cloud.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (pickedPdf != null) "PDF will upload to cloud on Save." else "PDF stored in cloud (all devices & team).",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                if (existing != null) {
+                if (savedDocId != null) {
                     TextButton(enabled = !busy, onClick = {
-                        busy = true; err = null
+                        val idDel = savedDocId ?: return@TextButton
+                        busy = true; busyText = "Deleting..."; err = null
                         scope.launch {
-                            when (val r = CloudApi.deleteDocument(token, existing.id)) {
-                                is ApiResult.Ok -> { DocPdfHelper.removeUri(context, existing.id); onSaved(null, existing.id) }
+                            com.simplehrm.local.cloud.CloudPdfApi.deletePdf(token, idDel)
+                            when (val r = CloudApi.deleteDocument(token, idDel)) {
+                                is ApiResult.Ok -> { DocPdfHelper.removeCache(context, idDel); DocPdfHelper.removeUri(context, idDel); onSaved(null, idDel) }
                                 is ApiResult.Err -> err = r.message
                             }
                             busy = false
@@ -445,8 +452,14 @@ fun DocumentFormDialog(
                 if (ownerType != "COMPANY" && ownerId <= 0L) {
                     err = if (ownerType == "STAFF") "Add a team member first." else "Add a vehicle first."; return@Button
                 }
-                busy = true; err = null
+                busy = true; busyText = "Saving..."; err = null
                 scope.launch {
+                    val pdfSel = pickedPdf
+                    val pdfBytes = if (pdfSel != null) {
+                        DocPdfHelper.readPdfBytes(context, pdfSel.uri).getOrElse {
+                            err = it.message ?: "Failed to read PDF."; busy = false; return@launch
+                        }
+                    } else null
                     val body = JSONObject()
                         .put("ownerType", ownerType).put("ownerId", if (ownerType == "COMPANY") 0L else ownerId)
                         .put("title", title.trim())
@@ -454,22 +467,37 @@ fun DocumentFormDialog(
                         .put("issueDate", issueDate.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                         .put("expiryDate", expiryDate.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                         .put("notes", notes.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
-                    when {
-                        pickedPdf != null -> body.put("originalFileName", pickedPdf!!.name).put("mimeType", "application/pdf")
-                        removeFile -> body.put("originalFileName", JSONObject.NULL).put("mimeType", JSONObject.NULL)
-                        existing != null -> body.put("originalFileName", existing.originalFileName ?: JSONObject.NULL).put("mimeType", existing.mimeType ?: JSONObject.NULL)
-                    }
-                    when (val r = CloudApi.saveDocument(token, existing?.id, body)) {
+                        .put("originalFileName", if (removeFile) JSONObject.NULL else (existingFileName ?: JSONObject.NULL))
+                        .put("mimeType", if (removeFile) JSONObject.NULL else (existing?.mimeType ?: JSONObject.NULL))
+                    when (val r = CloudApi.saveDocument(token, savedDocId, body)) {
                         is ApiResult.Ok -> {
-                            pickedPdf?.let { DocPdfHelper.saveUri(context, r.data.id, it.uri) }
-                            if (removeFile) DocPdfHelper.removeUri(context, r.data.id)
-                            onSaved(r.data, null)
+                            val meta = r.data; savedDocId = meta.id
+                            when {
+                                pdfSel != null && pdfBytes != null -> {
+                                    busyText = "Uploading PDF..."
+                                    when (val up = com.simplehrm.local.cloud.CloudPdfApi.uploadPdf(token, meta.id, pdfSel.name, pdfBytes)) {
+                                        is ApiResult.Ok -> {
+                                            DocPdfHelper.saveBytesToCache(context, up.data, pdfBytes)
+                                            DocPdfHelper.saveUri(context, up.data.id, pdfSel.uri)
+                                            onSaved(up.data, null)
+                                        }
+                                        is ApiResult.Err -> err = "Details saved, but PDF upload failed: ${up.message}. Tap Save to retry."
+                                    }
+                                }
+                                removeFile -> {
+                                    busyText = "Removing PDF..."
+                                    com.simplehrm.local.cloud.CloudPdfApi.deletePdf(token, meta.id)
+                                    DocPdfHelper.removeCache(context, meta.id); DocPdfHelper.removeUri(context, meta.id)
+                                    onSaved(meta, null)
+                                }
+                                else -> onSaved(meta, null)
+                            }
                         }
                         is ApiResult.Err -> err = r.message
                     }
                     busy = false
                 }
-            }) { Text(if (busy) "Saving..." else "Save") }
+            }) { Text(if (busy) busyText else "Save") }
         }
     )
 }

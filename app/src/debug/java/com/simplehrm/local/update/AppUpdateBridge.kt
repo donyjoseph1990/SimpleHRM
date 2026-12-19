@@ -178,6 +178,7 @@ fun AppUpdateHost() {
         }
 
         is UpdateUiState.ReadyToInstall -> {
+        ReadyToInstallGate(current.info.versionCode, current.needsPermission) {
             AlertDialog(
                 onDismissRequest = { state = UpdateUiState.Hidden },
                 title = {
@@ -215,6 +216,7 @@ fun AppUpdateHost() {
                     }
                 }
             )
+        }
         }
 
         is UpdateUiState.Error -> {
@@ -346,4 +348,45 @@ private fun launchApkInstaller(context: Context, apkFile: File): Result<Unit> = 
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     context.startActivity(intent)
+}
+
+@androidx.compose.runtime.Composable
+private fun ReadyToInstallGate(
+    versionCode: Int,
+    needsPermission: Boolean,
+    content: @androidx.compose.runtime.Composable () -> Unit
+) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val owner = androidx.compose.runtime.remember(ctx) {
+        var c: android.content.Context? = ctx
+        while (c is android.content.ContextWrapper && c !is androidx.lifecycle.LifecycleOwner) c = c.baseContext
+        c as? androidx.lifecycle.LifecycleOwner
+    }
+    val show = androidx.compose.runtime.remember(versionCode, needsPermission) {
+        androidx.compose.runtime.mutableStateOf(needsPermission || owner == null)
+    }
+    val sawPause = androidx.compose.runtime.remember(versionCode, needsPermission) {
+        androidx.compose.runtime.mutableStateOf(
+            owner != null && !owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(owner, versionCode, needsPermission) {
+        val obs = if (!needsPermission && owner != null) {
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                when (event) {
+                    androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> sawPause.value = true
+                    androidx.lifecycle.Lifecycle.Event.ON_RESUME -> if (sawPause.value) show.value = true
+                    else -> Unit
+                }
+            }.also { owner.lifecycle.addObserver(it) }
+        } else null
+        onDispose { if (obs != null) owner?.lifecycle?.removeObserver(obs) }
+    }
+    androidx.compose.runtime.LaunchedEffect(owner, versionCode, needsPermission) {
+        if (!needsPermission && owner != null) {
+            kotlinx.coroutines.delay(2500L)
+            if (!sawPause.value) show.value = true
+        }
+    }
+    if (show.value) content()
 }
