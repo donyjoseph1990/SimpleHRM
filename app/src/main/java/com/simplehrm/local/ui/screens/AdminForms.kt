@@ -372,9 +372,9 @@ fun DocumentFormDialog(
             .onFailure { e -> err = e.message ?: "Invalid PDF file." }
     }
     val titleLabel = when (ownerType) {
-        "COMPANY" -> "Title (CR/VAT/License) *"
-        "VEHICLE" -> "Title (Istimara/Insurance/MVPI) *"
-        else -> "Title (Iqama/Passport/Driver's License/National Address) *"
+        "COMPANY" -> "e.g., CR, VAT, License"
+        "VEHICLE" -> "e.g., Istimara, Insurance, MVPI"
+        else -> "e.g., Iqama, Passport, Driver's License, National Address"
     }
     val shownFile = pickedPdf?.let { "${it.name} (${DocPdfHelper.formatSize(it.sizeBytes)})" }
         ?: if (!removeFile) existingFileName else null
@@ -405,7 +405,7 @@ fun DocumentFormDialog(
                         activeVehicles.forEach { v -> PillOption("${v.vehicleName} (${v.plateNumber})", ownerId == v.id) { ownerId = v.id } }
                     }
                 }
-                OutlinedTextField(title, { title = it }, label = { Text(titleLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(title, { title = it }, label = { Text("Title *") }, supportingText = { Text(titleLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(docNo, { docNo = it }, label = { Text("Document Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 DatePickerField("Issue Date", issueDate, { issueDate = it }, Modifier.fillMaxWidth(), allowClear = true)
                 DatePickerField("Expiry Date", expiryDate, { expiryDate = it }, Modifier.fillMaxWidth(), allowClear = true)

@@ -234,6 +234,7 @@ fun CloudCompanySettingsDialog(
     company: CloudCompany, token: String,
     onDismiss: () -> Unit, onSaved: (CloudCompany) -> Unit, onDeleted: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(company.companyName) }
     var currency by remember { mutableStateOf(company.currencyCode) }
@@ -244,9 +245,13 @@ fun CloudCompanySettingsDialog(
     var stdHours by remember { mutableStateOf(company.standardDailyHours) }
     var otMult by remember { mutableStateOf(company.otMultiplier) }
     var fixedRate by remember { mutableStateOf(HrmFmt.minorToInput(company.fixedOtHourlyMinor)) }
+    var notifHour by remember { mutableStateOf(company.notificationHour.coerceIn(0, 23)) }
+    var notifMin by remember { mutableStateOf(company.notificationMinute.coerceIn(0, 59)) }
+    var alertInfo by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    val timeLabel = remember(notifHour, notifMin) { String.format(java.util.Locale.US, "%02d:%02d", notifHour, notifMin) }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -275,12 +280,23 @@ fun CloudCompanySettingsDialog(
                         listOf("MULTIPLIER", "FIXED_HOURLY_RATE").forEach { m -> PillOption(if (m == "MULTIPLIER") "Multiplier" else "Fixed Rate", otMode == m) { otMode = m } }
                     }
                     OutlinedTextField(stdHours, { stdHours = it }, label = { Text("Standard Daily Hours") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    if (otMode == "MULTIPLIER") {
-                        OutlinedTextField(otMult, { otMult = it }, label = { Text("OT Multiplier (e.g. 1.5)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    } else {
-                        OutlinedTextField(fixedRate, { fixedRate = it }, label = { Text("Fixed Hourly Rate ($currency)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    }
+                    if (otMode == "MULTIPLIER") OutlinedTextField(otMult, { otMult = it }, label = { Text("OT Multiplier (e.g. 1.5)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    else OutlinedTextField(fixedRate, { fixedRate = it }, label = { Text("Fixed Hourly Rate ($currency)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                 }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Expiry Alert Time: $timeLabel", style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = {
+                        android.app.TimePickerDialog(context, { _, h, m -> notifHour = h; notifMin = m }, notifHour, notifMin, true).show()
+                    }) { Text("Change") }
+                }
+                TextButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        alertInfo = com.simplehrm.local.cloud.CloudExpiryNotifier.checkAndNotify(
+                            context, force = true, sendSampleIfEmpty = true
+                        )
+                    }
+                }) { Text("Send Test Expiry Alert Now") }
+                if (alertInfo != null) Text(alertInfo!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(6.dp))
                 if (!confirmDelete) {
                     TextButton(enabled = !busy, onClick = { confirmDelete = true }) { Text("Delete Company Account", color = MaterialTheme.colorScheme.error) }
@@ -317,8 +333,8 @@ fun CloudCompanySettingsDialog(
                         .put("standardDailyHours", stdHours.trim().ifBlank { "8" })
                         .put("otMultiplier", otMult.trim().ifBlank { "1.5" })
                         .put("fixedOtHourlyMinor", rateMinor)
-                        .put("notificationHour", company.notificationHour)
-                        .put("notificationMinute", company.notificationMinute)
+                        .put("notificationHour", notifHour)
+                        .put("notificationMinute", notifMin)
                     when (val r = CloudApi.updateCompany(token, body)) {
                         is ApiResult.Ok -> onSaved(r.data); is ApiResult.Err -> err = r.message
                     }

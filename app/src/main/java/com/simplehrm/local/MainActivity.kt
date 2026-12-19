@@ -1,8 +1,14 @@
 package com.simplehrm.local
 
+import android.Manifest
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.simplehrm.local.cloud.ApiResult
 import com.simplehrm.local.cloud.CloudApi
 import com.simplehrm.local.cloud.CloudDocument
+import com.simplehrm.local.cloud.CloudExpiryNotifier
 import com.simplehrm.local.cloud.CloudLeaveRequest
 import com.simplehrm.local.cloud.CloudSession
 import com.simplehrm.local.cloud.CloudStaff
@@ -66,6 +73,7 @@ import com.simplehrm.local.ui.screens.CloudCompanySettingsDialog
 import com.simplehrm.local.ui.screens.DocumentFormDialog
 import com.simplehrm.local.ui.screens.LeaveDecisionDialog
 import com.simplehrm.local.ui.screens.LeaveRequestDialog
+import com.simplehrm.local.ui.screens.PayrollScreen
 import com.simplehrm.local.ui.screens.QuickEntryDialog
 import com.simplehrm.local.ui.screens.QuickEntryType
 import com.simplehrm.local.ui.screens.StaffDocsTab
@@ -116,7 +124,7 @@ private fun SimpleHrmRoot() {
     var adminTab by remember { mutableIntStateOf(0) }
     var staffTab by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
-
+    var showPayroll by remember { mutableStateOf(false) }
     var staffFormOpen by remember { mutableStateOf(false) }
     var editStaff by remember { mutableStateOf<CloudStaff?>(null) }
     var loginTarget by remember { mutableStateOf<CloudStaff?>(null) }
@@ -130,13 +138,15 @@ private fun SimpleHrmRoot() {
     var settingsOpen by remember { mutableStateOf(false) }
     var changePinOpen by remember { mutableStateOf(false) }
 
-    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
-
-    fun doSignOutLocal(msg: String? = null) {
-        store.clear(); session = null; syncData = null; loadError = null; adminTab = 0; staffTab = 0
-        if (msg != null) toast(msg)
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) CloudExpiryNotifier.schedule(context, replace = false)
     }
 
+    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    fun doSignOutLocal(msg: String? = null) {
+        store.clear(); session = null; syncData = null; loadError = null; adminTab = 0; staffTab = 0; showPayroll = false
+        if (msg != null) toast(msg)
+    }
     fun refresh(target: CloudSession, silent: Boolean = false) {
         if (syncing && !silent) return
         if (!silent) { syncing = true; loadError = null }
@@ -155,21 +165,34 @@ private fun SimpleHrmRoot() {
         }
     }
 
-    LaunchedEffect(session?.token) { session?.let { refresh(it) } }
+    LaunchedEffect(session?.token) {
+        val ses = session ?: return@LaunchedEffect
+        refresh(ses)
+        CloudExpiryNotifier.schedule(context, replace = false)
+        if (Build.VERSION.SDK_INT >= 33 && !CloudExpiryNotifier.hasPermission(context)) {
+            val prefs = context.getSharedPreferences(CloudExpiryNotifier.PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("perm_asked", false)) {
+                prefs.edit().putBoolean("perm_asked", true).apply()
+                notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val cur = session
     if (cur == null) {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
             Box(Modifier.fillMaxSize().padding(pad).imePadding()) {
-                AuthScreen(onAuthenticated = { newSession, _ ->
-                    store.save(newSession); session = newSession; toast("Signed in!")
-                })
+                AuthScreen(onAuthenticated = { newSession, _ -> store.save(newSession); session = newSession; toast("Signed in!") })
             }
         }
         return
     }
     val isAdmin = cur.isAdmin
     val data = syncData
+    if (showPayroll && isAdmin && data != null) {
+        PayrollScreen(data, { showPayroll = false }) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+        return
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -178,10 +201,7 @@ private fun SimpleHrmRoot() {
                 title = {
                     Column {
                         Text(data?.company?.companyName ?: "Simple HRM", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (isAdmin) "Admin • ${cur.companyCode}" else "Team • ${cur.displayName}",
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(if (isAdmin) "Admin • ${cur.companyCode}" else "Team • ${cur.displayName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 actions = {
@@ -190,13 +210,16 @@ private fun SimpleHrmRoot() {
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Menu") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             if (isAdmin && data != null) {
+                                DropdownMenuItem(text = { Text("Payroll Sheet") }, onClick = { menuOpen = false; showPayroll = true })
                                 DropdownMenuItem(text = { Text("Company Settings") }, onClick = { menuOpen = false; settingsOpen = true })
                             }
-                            DropdownMenuItem(text = { Text("Change PIN / Password") }, onClick = { menuOpen = false; changePinOpen = true })
-                            DropdownMenuItem(text = { Text("Sign Out") }, onClick = {
+                            DropdownMenuItem(text = { Text("Check Expiry Alerts") }, onClick = {
                                 menuOpen = false
-                                scope.launch { CloudApi.logout(cur.token); doSignOutLocal("Signed out.") }
+                                if (Build.VERSION.SDK_INT >= 33 && !CloudExpiryNotifier.hasPermission(context)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                else scope.launch { toast(CloudExpiryNotifier.checkAndNotify(context, force = true, dataOverride = data, sendSampleIfEmpty = true)) }
                             })
+                            DropdownMenuItem(text = { Text("Change PIN / Password") }, onClick = { menuOpen = false; changePinOpen = true })
+                            DropdownMenuItem(text = { Text("Sign Out") }, onClick = { menuOpen = false; scope.launch { CloudApi.logout(cur.token); doSignOutLocal("Signed out.") } })
                         }
                     }
                 }
@@ -221,11 +244,7 @@ private fun SimpleHrmRoot() {
         floatingActionButton = {
             if (data != null && isAdmin && adminTab in 1..3) {
                 FloatingActionButton(onClick = {
-                    when (adminTab) {
-                        1 -> { editStaff = null; staffFormOpen = true }
-                        2 -> { editVehicle = null; vehicleFormOpen = true }
-                        3 -> { editDoc = null; docFormOpen = true }
-                    }
+                    when (adminTab) { 1 -> { editStaff = null; staffFormOpen = true }; 2 -> { editVehicle = null; vehicleFormOpen = true }; 3 -> { editDoc = null; docFormOpen = true } }
                 }) { Icon(Icons.Default.Add, contentDescription = "Add") }
             }
         }
@@ -233,98 +252,46 @@ private fun SimpleHrmRoot() {
         Box(Modifier.fillMaxSize().padding(pad).imePadding()) {
             if (data == null) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (syncing) CircularProgressIndicator()
-                    else { Text(loadError ?: "Syncing data...", style = MaterialTheme.typography.bodyMedium); TextButton(onClick = { refresh(cur) }) { Text("Retry") } }
+                    if (syncing) CircularProgressIndicator() else { Text(loadError ?: "Syncing data..."); TextButton(onClick = { refresh(cur) }) { Text("Retry") } }
                 }
             } else if (isAdmin) {
                 when (adminTab) {
-                    0 -> AdminHomeTab(data, ::toast, { editStaff = null; staffFormOpen = true }, { editVehicle = null; vehicleFormOpen = true }, { editDoc = null; docFormOpen = true }, { decisionTarget = it })
+                    0 -> AdminHomeTab(data, ::toast, { editStaff = null; staffFormOpen = true }, { editVehicle = null; vehicleFormOpen = true }, { editDoc = null; docFormOpen = true }, { decisionTarget = it }, { showPayroll = true })
                     1 -> AdminStaffTab(data, { editStaff = it; staffFormOpen = true }, { loginTarget = it }, { t, s -> quickEntry = t to s })
                     2 -> AdminVehiclesTab(data) { editVehicle = it; vehicleFormOpen = true }
                     3 -> AdminDocsTab(data) { editDoc = it; docFormOpen = true }
                     else -> AdminRecordsTab(data, { decisionTarget = it }, { t, s -> quickEntry = t to s })
                 }
             } else {
-                when (staffTab) {
-                    0 -> StaffHomeTab(data) { leaveOpen = true }
-                    1 -> StaffDocsTab(data)
-                    2 -> StaffLeaveTab(data) { leaveOpen = true }
-                    else -> StaffPayTab(data)
-                }
+                when (staffTab) { 0 -> StaffHomeTab(data) { leaveOpen = true }; 1 -> StaffDocsTab(data); 2 -> StaffLeaveTab(data) { leaveOpen = true }; else -> StaffPayTab(data) }
             }
         }
     }
-
-    if (staffFormOpen && data != null) {
-        StaffFormDialog(editStaff, data.staff, store, data.company.currencyCode, cur.token, { staffFormOpen = false }) { saved ->
-            staffFormOpen = false
-            syncData = data.copy(staff = upsertStaff(data.staff, saved))
-            toast("Team member saved (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }
+    if (staffFormOpen && data != null) StaffFormDialog(editStaff, data.staff, store, data.company.currencyCode, cur.token, { staffFormOpen = false }) { saved ->
+        staffFormOpen = false; syncData = data.copy(staff = upsertStaff(data.staff, saved)); toast("Team member saved (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
     }
-    loginTarget?.let { st ->
-        StaffLoginDialog(st, cur.companyCode, cur.token, { loginTarget = null }) { staffId, loginId, active ->
-            loginTarget = null
-            data?.let { d -> syncData = d.copy(staff = d.staff.map { if (it.id == staffId) it.copy(loginIdentifier = loginId, loginActive = active) else it }) }
-            toast("Login saved (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }
+    loginTarget?.let { st -> StaffLoginDialog(st, cur.companyCode, cur.token, { loginTarget = null }) { id, lid, act ->
+        loginTarget = null; data?.let { d -> syncData = d.copy(staff = d.staff.map { if (it.id == id) it.copy(loginIdentifier = lid, loginActive = act) else it }) }; toast("Login saved (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
+    } }
+    if (vehicleFormOpen && data != null) VehicleFormDialog(editVehicle, data.staff, cur.token, { vehicleFormOpen = false }) { saved ->
+        vehicleFormOpen = false; syncData = data.copy(vehicles = upsertVehicle(data.vehicles, saved)); toast("Vehicle saved (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
     }
-    if (vehicleFormOpen && data != null) {
-        VehicleFormDialog(editVehicle, data.staff, cur.token, { vehicleFormOpen = false }) { saved ->
-            vehicleFormOpen = false
-            syncData = data.copy(vehicles = upsertVehicle(data.vehicles, saved))
-            toast("Vehicle saved (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }
+    if (docFormOpen && data != null) DocumentFormDialog(editDoc, data.staff, data.vehicles, cur.token, { docFormOpen = false }) { saved, delId ->
+        docFormOpen = false; val upd = when { delId != null -> data.documents.filterNot { it.id == delId }; saved != null -> upsertDoc(data.documents, saved); else -> data.documents }
+        syncData = data.copy(documents = upd); toast((if (delId != null) "Document deleted" else "Document saved") + " (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
     }
-    if (docFormOpen && data != null) {
-        DocumentFormDialog(editDoc, data.staff, data.vehicles, cur.token, { docFormOpen = false }) { saved, deletedId ->
-            docFormOpen = false
-            val upd = when { deletedId != null -> data.documents.filterNot { it.id == deletedId }; saved != null -> upsertDoc(data.documents, saved); else -> data.documents }
-            syncData = data.copy(documents = upd)
-            toast((if (deletedId != null) "Document deleted" else "Document saved") + " (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }
+    quickEntry?.let { (t, st) -> if (data != null) QuickEntryDialog(t, st, data.company.currencyCode, cur.token, { quickEntry = null }) { v, a, o ->
+        quickEntry = null; syncData = when { v != null -> data.copy(vacations = listOf(v) + data.vacations); a != null -> data.copy(advances = listOf(a) + data.advances); o != null -> data.copy(overtime = listOf(o) + data.overtime); else -> data }
+        toast("Entry added (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
+    } }
+    decisionTarget?.let { req -> if (data != null) LeaveDecisionDialog(req, data.staff.firstOrNull { it.id == req.staffId }?.fullName ?: "Team member", cur.token, { decisionTarget = null }) { upd ->
+        decisionTarget = null; syncData = data.copy(leaveRequests = data.leaveRequests.map { if (it.id == upd.id) upd else it }); toast("Decision saved (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
+    } }
+    if (leaveOpen) LeaveRequestDialog(cur.token, { leaveOpen = false }) { saved ->
+        leaveOpen = false; data?.let { syncData = it.copy(leaveRequests = listOf(saved) + it.leaveRequests) }; toast("Leave requested (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
     }
-    quickEntry?.let { (type, st) ->
-        if (data != null) {
-            QuickEntryDialog(type, st, data.company.currencyCode, cur.token, { quickEntry = null }) { vac, adv, ot ->
-                quickEntry = null
-                syncData = when { vac != null -> data.copy(vacations = listOf(vac) + data.vacations); adv != null -> data.copy(advances = listOf(adv) + data.advances); ot != null -> data.copy(overtime = listOf(ot) + data.overtime); else -> data }
-                toast("Entry added (${CloudApi.lastLatencyMs} ms)")
-                refresh(cur, silent = true)
-            }
-        }
-    }
-    decisionTarget?.let { req ->
-        if (data != null) {
-            val sName = data.staff.firstOrNull { it.id == req.staffId }?.fullName ?: "Team member"
-            LeaveDecisionDialog(req, sName, cur.token, { decisionTarget = null }) { updated ->
-                decisionTarget = null
-                syncData = data.copy(leaveRequests = data.leaveRequests.map { if (it.id == updated.id) updated else it })
-                toast("Decision saved (${CloudApi.lastLatencyMs} ms)")
-                refresh(cur, silent = true)
-            }
-        }
-    }
-    if (leaveOpen) {
-        LeaveRequestDialog(cur.token, { leaveOpen = false }) { saved ->
-            leaveOpen = false
-            data?.let { syncData = it.copy(leaveRequests = listOf(saved) + it.leaveRequests) }
-            toast("Leave requested (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }
-    }
-    if (settingsOpen && data != null) {
-        CloudCompanySettingsDialog(data.company, cur.token, { settingsOpen = false }, { updated ->
-            settingsOpen = false; syncData = data.copy(company = updated)
-            toast("Settings saved (${CloudApi.lastLatencyMs} ms)")
-            refresh(cur, silent = true)
-        }, { settingsOpen = false; doSignOutLocal("Company account deleted.") })
-    }
-    if (changePinOpen) {
-        ChangePinDialog(cur.token, { changePinOpen = false }) { changePinOpen = false; toast("PIN updated") }
-    }
+    if (settingsOpen && data != null) CloudCompanySettingsDialog(data.company, cur.token, { settingsOpen = false }, { upd ->
+        settingsOpen = false; syncData = data.copy(company = upd); CloudExpiryNotifier.schedule(context, replace = true); toast("Settings saved (${CloudApi.lastLatencyMs} ms)"); refresh(cur, true)
+    }, { settingsOpen = false; doSignOutLocal("Company account deleted.") })
+    if (changePinOpen) ChangePinDialog(cur.token, { changePinOpen = false }) { changePinOpen = false; toast("PIN updated") }
 }

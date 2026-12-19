@@ -99,7 +99,8 @@ fun AdminHomeTab(
     onAddStaff: () -> Unit,
     onAddVehicle: () -> Unit,
     onAddDoc: () -> Unit,
-    onDecideLeave: (CloudLeaveRequest) -> Unit
+    onDecideLeave: (CloudLeaveRequest) -> Unit,
+    onOpenPayroll: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val activeStaff = data.staff.count { !it.isArchived }
@@ -139,6 +140,7 @@ fun AdminHomeTab(
                 Button(onClick = onAddStaff) { Text("+ Team") }
                 OutlinedButton(onClick = onAddVehicle) { Text("+ Vehicle") }
                 OutlinedButton(onClick = onAddDoc) { Text("+ Document") }
+                OutlinedButton(onClick = onOpenPayroll) { Text("Payroll Sheet") }
             }
         }
         if (pendingLeaves.isNotEmpty()) {
@@ -452,6 +454,7 @@ fun StaffPayTab(data: CloudSyncData) {
     val advTotal = data.advances.sumOf { it.amountMinor }
     val otTotal = data.overtime.sumOf { it.otMinutes }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { StaffPayrollSummaryCard(data) }
         item { Text("Advances (${HrmFmt.formatMinor(advTotal, data.company.currencyCode)})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         if (data.advances.isEmpty()) item { Text("No advances recorded.") }
         items(data.advances, key = { it.id }) { a ->
