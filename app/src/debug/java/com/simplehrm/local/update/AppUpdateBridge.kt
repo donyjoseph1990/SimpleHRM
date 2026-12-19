@@ -279,76 +279,17 @@ private suspend fun downloadAndVerifyApk(
         if (!info.apkUrl.startsWith(ALLOWED_RELEASE_PREFIX)) {
             throw IOException("Blocked untrusted download URL.")
         }
-        val updatesDir = File(context.cacheDir, UPDATES_DIR).apply {
-            if (!exists() && !mkdirs()) {
-                throw IOException("Unable to create update cache folder.")
-            }
-        }
-        val partFile = File(updatesDir, "$APK_FILE_NAME.part")
-        val targetFile = File(updatesDir, APK_FILE_NAME)
-        partFile.delete()
-
-        val conn = openHttpsWithRedirects(info.apkUrl)
-            ?: throw IOException("Could not download APK from GitHub Release.")
-        try {
-            val totalLength = conn.contentLengthLong
-            if (totalLength > MAX_APK_BYTES) {
-                throw IOException("APK exceeds maximum allowed size.")
-            }
-            val digest = MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
-            var lastPercent = -1
-
-            conn.inputStream.use { input ->
-                partFile.outputStream().use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        downloaded += read
-                        if (downloaded > MAX_APK_BYTES) {
-                            throw IOException("APK exceeds maximum allowed size.")
-                        }
-                        digest.update(buffer, 0, read)
-                        output.write(buffer, 0, read)
-
-                        if (totalLength > 0L) {
-                            val percent = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                val ratio = percent / 100f
-                                withContext(Dispatchers.Main) {
-                                    onProgress(ratio)
-                                }
-                            }
-                        }
-                    }
-                    output.flush()
-                }
-            }
-
-            if (downloaded == 0L) {
-                throw IOException("Downloaded file is empty.")
-            }
-
-            if (info.sha256.isNotEmpty()) {
-                val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHash.equals(info.sha256, ignoreCase = true)) {
-                    throw IOException("APK checksum verification failed.")
-                }
-            }
-
-            targetFile.delete()
-            if (!partFile.renameTo(targetFile)) {
-                throw IOException("Unable to finalize downloaded APK.")
-            }
-            targetFile
-        } catch (e: Exception) {
-            partFile.delete()
-            throw e
-        } finally {
-            conn.disconnect()
-        }
+        val dir = File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
+        FastApkDownloader.downloadAndVerify(
+            startUrl = info.apkUrl,
+            expectedSha256 = info.sha256,
+            maxBytes = MAX_APK_BYTES,
+            maxRedirects = MAX_REDIRECTS,
+            userAgent = "SimpleHRM-Updater/${BuildConfig.VERSION_NAME}",
+            partFile = File(dir, "$APK_FILE_NAME.part"),
+            targetFile = File(dir, APK_FILE_NAME),
+            onProgress = onProgress
+        )
     }
 }
 
