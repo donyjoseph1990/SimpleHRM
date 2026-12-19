@@ -4,10 +4,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 
 object CloudApi {
     const val BASE_URL = "https://simplehrm-api.brieftoday.workers.dev"
+
+    @Volatile
+    var lastLatencyMs: Long = 0L
 
     suspend fun registerCompany(
         companyName: String, adminName: String, identifier: String,
@@ -93,18 +97,22 @@ object CloudApi {
     private suspend fun <T> req(
         method: String, path: String, token: String?, body: JSONObject?, parse: (JSONObject) -> T
     ): ApiResult<T> = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
-                connectTimeout = 15000
-                readTimeout = 20000
+                connectTimeout = 10000
+                readTimeout = 15000
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("Connection", "keep-alive")
                 if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
                 if (body != null && (method == "POST" || method == "PUT")) {
+                    val bytes = body.toString().toByteArray(Charsets.UTF_8)
                     doOutput = true
+                    setFixedLengthStreamingMode(bytes.size)
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
+                    outputStream.use { it.write(bytes) }
                 }
             }
             val code = conn.responseCode
@@ -113,9 +121,12 @@ object CloudApi {
             val json = if (text.isNotBlank()) JSONObject(text) else JSONObject()
             if (code in 200..299 && json.optBoolean("ok", true)) ApiResult.Ok(parse(json))
             else ApiResult.Err(if (json.has("error") && !json.isNull("error")) json.optString("error") else "HTTP $code", code)
+        } catch (_: SocketTimeoutException) {
+            ApiResult.Err("Request timed out. Check internet & retry.")
         } catch (e: Exception) {
             ApiResult.Err(e.message ?: "Network error")
         } finally {
+            lastLatencyMs = System.currentTimeMillis() - startMs
             conn?.disconnect()
         }
     }

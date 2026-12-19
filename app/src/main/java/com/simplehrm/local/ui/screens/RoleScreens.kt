@@ -45,7 +45,7 @@ private fun staffNameById(data: CloudSyncData, id: Long?): String =
     id?.let { sid -> data.staff.firstOrNull { it.id == sid }?.fullName } ?: "Unassigned"
 
 private fun docOwnerText(doc: CloudDocument, data: CloudSyncData): String = when (doc.ownerType) {
-    "STAFF" -> data.staff.firstOrNull { it.id == doc.ownerId }?.fullName ?: "Staff #${doc.ownerId}"
+    "STAFF" -> data.staff.firstOrNull { it.id == doc.ownerId }?.fullName ?: "Team #${doc.ownerId}"
     "VEHICLE" -> data.vehicles.firstOrNull { it.id == doc.ownerId }?.let { "${it.vehicleName} (${it.plateNumber})" } ?: "Vehicle #${doc.ownerId}"
     else -> "Company"
 }
@@ -112,7 +112,7 @@ fun AdminHomeTab(
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("Company Code (share with staff)", style = MaterialTheme.typography.labelSmall)
+                        Text("Company Code (share with team)", style = MaterialTheme.typography.labelSmall)
                         Text(data.company.companyCode, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(onClick = {
@@ -124,7 +124,7 @@ fun AdminHomeTab(
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Active Staff", activeStaff.toString(), Modifier.weight(1f))
+                StatTile("Active Team", activeStaff.toString(), Modifier.weight(1f))
                 StatTile("Vehicles", activeVehicles.toString(), Modifier.weight(1f))
             }
         }
@@ -136,7 +136,7 @@ fun AdminHomeTab(
         }
         item {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onAddStaff) { Text("+ Staff") }
+                Button(onClick = onAddStaff) { Text("+ Team") }
                 OutlinedButton(onClick = onAddVehicle) { Text("+ Vehicle") }
                 OutlinedButton(onClick = onAddDoc) { Text("+ Document") }
             }
@@ -176,7 +176,7 @@ fun AdminStaffTab(
                 PillOption("Archived", showArchived) { showArchived = true }
             }
         }
-        if (list.isEmpty()) item { Text("No staff records yet. Tap + to add.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (list.isEmpty()) item { Text("No team members yet. Tap + to add.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(list, key = { it.id }) { s ->
             Card(Modifier.fillMaxWidth().clickable { onEditStaff(s) }) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -250,7 +250,7 @@ fun AdminDocsTab(data: CloudSyncData, onEditDoc: (CloudDocument) -> Unit) {
                         Text(doc.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         ExpiryBadge(doc.expiryDate)
                     }
-                    Text("${doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
+                    Text("${if (doc.ownerType == "STAFF") "TEAM" else doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                     Text("Issue: ${doc.issueDate ?: "-"} • Expiry: ${doc.expiryDate ?: "-"}", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -363,7 +363,7 @@ fun StaffHomeTab(data: CloudSyncData, onRequestLeave: () -> Unit) {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(me?.fullName ?: data.user.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("${me?.designation ?: "Staff"}${me?.employeeCode?.let { " • $it" } ?: ""}", style = MaterialTheme.typography.bodyMedium)
+                    Text("${me?.designation ?: "Team Member"}${me?.employeeCode?.let { " • $it" } ?: ""}", style = MaterialTheme.typography.bodyMedium)
                     if (me != null) {
                         Text("Joined: ${me.joiningDate} • Phone: ${me.phone ?: "-"}", style = MaterialTheme.typography.bodySmall)
                         Text("Salary: ${HrmFmt.formatMinor(me.monthlySalaryMinor, data.company.currencyCode)}", fontWeight = FontWeight.SemiBold)
@@ -405,7 +405,7 @@ fun StaffDocsTab(data: CloudSyncData) {
                         Text(doc.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         ExpiryBadge(doc.expiryDate)
                     }
-                    Text("${doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
+                    Text("${if (doc.ownerType == "STAFF") "TEAM" else doc.ownerType}: ${docOwnerText(doc, data)}${doc.documentNumber?.let { " • #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                     Text("Expiry: ${doc.expiryDate ?: "-"}", style = MaterialTheme.typography.bodySmall)
                 }
             }

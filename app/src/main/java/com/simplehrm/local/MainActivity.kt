@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -52,7 +53,6 @@ import com.simplehrm.local.cloud.CloudDocument
 import com.simplehrm.local.cloud.CloudLeaveRequest
 import com.simplehrm.local.cloud.CloudSession
 import com.simplehrm.local.cloud.CloudStaff
-import com.simplehrm.local.cloud.CloudSyncData
 import com.simplehrm.local.cloud.CloudVehicle
 import com.simplehrm.local.cloud.SessionStore
 import com.simplehrm.local.ui.screens.AdminDocsTab
@@ -85,15 +85,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             SimpleHrmTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Box(Modifier.fillMaxSize()) {
-                        SimpleHrmRoot()
-                        AppUpdateHost()
-                    }
+                    Box(Modifier.fillMaxSize()) { SimpleHrmRoot(); AppUpdateHost() }
                 }
             }
         }
     }
 }
+
+private fun upsertStaff(list: List<CloudStaff>, item: CloudStaff): List<CloudStaff> =
+    (list.filterNot { it.id == item.id } + item).sortedWith(compareBy<CloudStaff> { it.isArchived }.thenBy { it.fullName.lowercase() })
+
+private fun upsertVehicle(list: List<CloudVehicle>, item: CloudVehicle): List<CloudVehicle> =
+    (list.filterNot { it.id == item.id } + item).sortedWith(compareBy<CloudVehicle> { it.isArchived }.thenBy { it.vehicleName.lowercase() })
+
+private fun upsertDoc(list: List<CloudDocument>, item: CloudDocument): List<CloudDocument> =
+    (list.filterNot { it.id == item.id } + item).sortedWith(compareBy<CloudDocument> { it.expiryDate ?: "9999-99-99" }.thenBy { it.title.lowercase() })
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,12 +110,9 @@ private fun SimpleHrmRoot() {
     val snackbar = remember { SnackbarHostState() }
 
     var session by remember { mutableStateOf(store.load()) }
-    var syncData by remember {
-        mutableStateOf(session?.let { s -> store.loadCache()?.let { CloudApi.parseCachedSync(it, s) } })
-    }
+    var syncData by remember { mutableStateOf(session?.let { s -> store.loadCache()?.let { CloudApi.parseCachedSync(it, s) } }) }
     var syncing by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
-
     var adminTab by remember { mutableIntStateOf(0) }
     var staffTab by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -130,55 +133,41 @@ private fun SimpleHrmRoot() {
     fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
 
     fun doSignOutLocal(msg: String? = null) {
-        store.clear()
-        session = null
-        syncData = null
-        loadError = null
-        adminTab = 0
-        staffTab = 0
+        store.clear(); session = null; syncData = null; loadError = null; adminTab = 0; staffTab = 0
         if (msg != null) toast(msg)
     }
 
-    fun refresh(target: CloudSession) {
-        if (syncing) return
-        syncing = true
-        loadError = null
+    fun refresh(target: CloudSession, silent: Boolean = false) {
+        if (syncing && !silent) return
+        if (!silent) { syncing = true; loadError = null }
         scope.launch {
             when (val r = CloudApi.sync(target)) {
                 is ApiResult.Ok -> {
                     val (d, raw) = r.data
-                    store.save(d.user)
-                    store.saveCache(raw)
-                    session = d.user
-                    syncData = d
+                    store.save(d.user); store.saveCache(raw); session = d.user; syncData = d
                 }
                 is ApiResult.Err -> {
                     if (r.code == 401) doSignOutLocal("Session expired. Please sign in again.")
-                    else { loadError = r.message; toast(r.message) }
+                    else if (!silent) { loadError = r.message; toast(r.message) }
                 }
             }
-            syncing = false
+            if (!silent) syncing = false
         }
     }
 
-    LaunchedEffect(session?.token) {
-        session?.let { refresh(it) }
-    }
+    LaunchedEffect(session?.token) { session?.let { refresh(it) } }
 
     val cur = session
     if (cur == null) {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
-            Box(Modifier.fillMaxSize().padding(pad)) {
+            Box(Modifier.fillMaxSize().padding(pad).imePadding()) {
                 AuthScreen(onAuthenticated = { newSession, _ ->
-                    store.save(newSession)
-                    session = newSession
-                    toast("Signed in!")
+                    store.save(newSession); session = newSession; toast("Signed in!")
                 })
             }
         }
         return
     }
-
     val isAdmin = cur.isAdmin
     val data = syncData
 
@@ -190,20 +179,15 @@ private fun SimpleHrmRoot() {
                     Column {
                         Text(data?.company?.companyName ?: "Simple HRM", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (isAdmin) "Admin • ${cur.companyCode}" else "Staff • ${cur.displayName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            if (isAdmin) "Admin • ${cur.companyCode}" else "Team • ${cur.displayName}",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = { refresh(cur) }, enabled = !syncing) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Sync")
-                    }
+                    IconButton(onClick = { refresh(cur) }, enabled = !syncing) { Icon(Icons.Default.Refresh, contentDescription = "Sync") }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Menu")
-                        }
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Menu") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             if (isAdmin && data != null) {
                                 DropdownMenuItem(text = { Text("Company Settings") }, onClick = { menuOpen = false; settingsOpen = true })
@@ -222,7 +206,7 @@ private fun SimpleHrmRoot() {
             NavigationBar {
                 if (isAdmin) {
                     NavigationBarItem(adminTab == 0, { adminTab = 0 }, { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
-                    NavigationBarItem(adminTab == 1, { adminTab = 1 }, { Icon(Icons.Default.Person, null) }, label = { Text("Staff") })
+                    NavigationBarItem(adminTab == 1, { adminTab = 1 }, { Icon(Icons.Default.Person, null) }, label = { Text("Team") })
                     NavigationBarItem(adminTab == 2, { adminTab = 2 }, { Icon(Icons.Default.Build, null) }, label = { Text("Vehicles") })
                     NavigationBarItem(adminTab == 3, { adminTab = 3 }, { Icon(Icons.Default.Info, null) }, label = { Text("Docs") })
                     NavigationBarItem(adminTab == 4, { adminTab = 4 }, { Icon(Icons.Default.DateRange, null) }, label = { Text("Records") })
@@ -246,14 +230,11 @@ private fun SimpleHrmRoot() {
             }
         }
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
+        Box(Modifier.fillMaxSize().padding(pad).imePadding()) {
             if (data == null) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (syncing) CircularProgressIndicator()
-                    else {
-                        Text(loadError ?: "Syncing data...", style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { refresh(cur) }) { Text("Retry") }
-                    }
+                    else { Text(loadError ?: "Syncing data...", style = MaterialTheme.typography.bodyMedium); TextButton(onClick = { refresh(cur) }) { Text("Retry") } }
                 }
             } else if (isAdmin) {
                 when (adminTab) {
@@ -275,55 +256,75 @@ private fun SimpleHrmRoot() {
     }
 
     if (staffFormOpen && data != null) {
-        StaffFormDialog(editStaff, data.company.currencyCode, cur.token, { staffFormOpen = false }) {
-            staffFormOpen = false; toast("Staff saved"); refresh(cur)
+        StaffFormDialog(editStaff, data.staff, store, data.company.currencyCode, cur.token, { staffFormOpen = false }) { saved ->
+            staffFormOpen = false
+            syncData = data.copy(staff = upsertStaff(data.staff, saved))
+            toast("Team member saved (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
         }
     }
     loginTarget?.let { st ->
-        StaffLoginDialog(st, cur.companyCode, cur.token, { loginTarget = null }) {
-            loginTarget = null; toast("Login saved"); refresh(cur)
+        StaffLoginDialog(st, cur.companyCode, cur.token, { loginTarget = null }) { staffId, loginId, active ->
+            loginTarget = null
+            data?.let { d -> syncData = d.copy(staff = d.staff.map { if (it.id == staffId) it.copy(loginIdentifier = loginId, loginActive = active) else it }) }
+            toast("Login saved (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
         }
     }
     if (vehicleFormOpen && data != null) {
-        VehicleFormDialog(editVehicle, data.staff, cur.token, { vehicleFormOpen = false }) {
-            vehicleFormOpen = false; toast("Vehicle saved"); refresh(cur)
+        VehicleFormDialog(editVehicle, data.staff, cur.token, { vehicleFormOpen = false }) { saved ->
+            vehicleFormOpen = false
+            syncData = data.copy(vehicles = upsertVehicle(data.vehicles, saved))
+            toast("Vehicle saved (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
         }
     }
     if (docFormOpen && data != null) {
-        DocumentFormDialog(editDoc, data.staff, data.vehicles, cur.token, { docFormOpen = false }) {
-            docFormOpen = false; toast("Document saved"); refresh(cur)
+        DocumentFormDialog(editDoc, data.staff, data.vehicles, cur.token, { docFormOpen = false }) { saved, deletedId ->
+            docFormOpen = false
+            val upd = when { deletedId != null -> data.documents.filterNot { it.id == deletedId }; saved != null -> upsertDoc(data.documents, saved); else -> data.documents }
+            syncData = data.copy(documents = upd)
+            toast((if (deletedId != null) "Document deleted" else "Document saved") + " (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
         }
     }
     quickEntry?.let { (type, st) ->
         if (data != null) {
-            QuickEntryDialog(type, st, data.company.currencyCode, cur.token, { quickEntry = null }) {
-                quickEntry = null; toast("Entry added"); refresh(cur)
+            QuickEntryDialog(type, st, data.company.currencyCode, cur.token, { quickEntry = null }) { vac, adv, ot ->
+                quickEntry = null
+                syncData = when { vac != null -> data.copy(vacations = listOf(vac) + data.vacations); adv != null -> data.copy(advances = listOf(adv) + data.advances); ot != null -> data.copy(overtime = listOf(ot) + data.overtime); else -> data }
+                toast("Entry added (${CloudApi.lastLatencyMs} ms)")
+                refresh(cur, silent = true)
             }
         }
     }
     decisionTarget?.let { req ->
         if (data != null) {
-            val sName = data.staff.firstOrNull { it.id == req.staffId }?.fullName ?: "Staff"
-            LeaveDecisionDialog(req, sName, cur.token, { decisionTarget = null }) {
-                decisionTarget = null; toast("Decision saved"); refresh(cur)
+            val sName = data.staff.firstOrNull { it.id == req.staffId }?.fullName ?: "Team member"
+            LeaveDecisionDialog(req, sName, cur.token, { decisionTarget = null }) { updated ->
+                decisionTarget = null
+                syncData = data.copy(leaveRequests = data.leaveRequests.map { if (it.id == updated.id) updated else it })
+                toast("Decision saved (${CloudApi.lastLatencyMs} ms)")
+                refresh(cur, silent = true)
             }
         }
     }
     if (leaveOpen) {
-        LeaveRequestDialog(cur.token, { leaveOpen = false }) {
-            leaveOpen = false; toast("Leave requested"); refresh(cur)
+        LeaveRequestDialog(cur.token, { leaveOpen = false }) { saved ->
+            leaveOpen = false
+            data?.let { syncData = it.copy(leaveRequests = listOf(saved) + it.leaveRequests) }
+            toast("Leave requested (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
         }
     }
     if (settingsOpen && data != null) {
-        CloudCompanySettingsDialog(data.company, cur.token, { settingsOpen = false }, {
-            settingsOpen = false; toast("Settings saved"); refresh(cur)
-        }, {
-            settingsOpen = false; doSignOutLocal("Company account deleted.")
-        })
+        CloudCompanySettingsDialog(data.company, cur.token, { settingsOpen = false }, { updated ->
+            settingsOpen = false; syncData = data.copy(company = updated)
+            toast("Settings saved (${CloudApi.lastLatencyMs} ms)")
+            refresh(cur, silent = true)
+        }, { settingsOpen = false; doSignOutLocal("Company account deleted.") })
     }
     if (changePinOpen) {
-        ChangePinDialog(cur.token, { changePinOpen = false }) {
-            changePinOpen = false; toast("PIN updated")
-        }
+        ChangePinDialog(cur.token, { changePinOpen = false }) { changePinOpen = false; toast("PIN updated") }
     }
 }

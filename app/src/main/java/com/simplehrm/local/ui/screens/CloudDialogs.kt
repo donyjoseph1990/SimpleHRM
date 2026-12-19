@@ -27,13 +27,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.simplehrm.local.cloud.ApiResult
+import com.simplehrm.local.cloud.CloudAdvance
 import com.simplehrm.local.cloud.CloudApi
 import com.simplehrm.local.cloud.CloudCompany
 import com.simplehrm.local.cloud.CloudLeaveRequest
+import com.simplehrm.local.cloud.CloudOvertime
 import com.simplehrm.local.cloud.CloudStaff
+import com.simplehrm.local.cloud.CloudVacation
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -42,7 +44,7 @@ enum class QuickEntryType { VACATION, ADVANCE, OVERTIME }
 @Composable
 fun QuickEntryDialog(
     type: QuickEntryType, staff: CloudStaff, currency: String, token: String,
-    onDismiss: () -> Unit, onSaved: () -> Unit
+    onDismiss: () -> Unit, onSaved: (CloudVacation?, CloudAdvance?, CloudOvertime?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var date by remember { mutableStateOf(HrmFmt.todayIso()) }
@@ -51,58 +53,40 @@ fun QuickEntryDialog(
     var notes by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-
     val title = when (type) {
         QuickEntryType.VACATION -> "Add Vacation: ${staff.fullName}"
         QuickEntryType.ADVANCE -> "Add Advance: ${staff.fullName}"
         QuickEntryType.OVERTIME -> "Add Overtime: ${staff.fullName}"
     }
-
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = date, onValueChange = { date = it },
-                    label = { Text(if (type == QuickEntryType.VACATION) "Start Date (YYYY-MM-DD) *" else "Date (YYYY-MM-DD) *") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
+                DatePickerField(if (type == QuickEntryType.VACATION) "Start Date *" else "Date *", date, { date = it }, Modifier.fillMaxWidth())
                 if (type == QuickEntryType.VACATION) {
-                    OutlinedTextField(
-                        value = rejoin, onValueChange = { rejoin = it },
-                        label = { Text("Rejoin Date (YYYY-MM-DD)") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
+                    DatePickerField("Rejoin Date", rejoin, { rejoin = it }, Modifier.fillMaxWidth(), allowClear = true)
                 } else {
                     OutlinedTextField(
-                        value = valueText, onValueChange = { valueText = it },
+                        valueText, { valueText = it },
                         label = { Text(if (type == QuickEntryType.ADVANCE) "Amount ($currency) *" else "Overtime Minutes *") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (type == QuickEntryType.ADVANCE) KeyboardType.Decimal else KeyboardType.Number
-                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = if (type == QuickEntryType.ADVANCE) KeyboardType.Decimal else KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
                 if (err != null) Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
         confirmButton = {
             Button(enabled = !busy, onClick = {
-                if (!HrmFmt.isIsoDate(date)) { err = "Date must be YYYY-MM-DD."; return@Button }
-                if (type == QuickEntryType.VACATION && rejoin.isNotBlank() && !HrmFmt.isIsoDate(rejoin)) {
-                    err = "Rejoin date must be YYYY-MM-DD."; return@Button
-                }
+                if (!HrmFmt.isIsoDate(date)) { err = "Select a valid date."; return@Button }
                 val noteVal: Any = notes.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL
                 val body = JSONObject().put("staffId", staff.id).put("notes", noteVal)
                 when (type) {
-                    QuickEntryType.VACATION -> {
-                        body.put("startDate", date.trim())
-                            .put("rejoinDate", rejoin.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
-                    }
+                    QuickEntryType.VACATION -> body.put("startDate", date.trim()).put("rejoinDate", rejoin.trim().takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                     QuickEntryType.ADVANCE -> {
                         val minor = HrmFmt.parseMinor(valueText)
                         if (minor == null || minor <= 0L) { err = "Enter a valid amount > 0."; return@Button }
@@ -116,14 +100,16 @@ fun QuickEntryDialog(
                 }
                 busy = true; err = null
                 scope.launch {
-                    val res = when (type) {
-                        QuickEntryType.VACATION -> CloudApi.addVacation(token, body)
-                        QuickEntryType.ADVANCE -> CloudApi.addAdvance(token, body)
-                        QuickEntryType.OVERTIME -> CloudApi.addOvertime(token, body)
-                    }
-                    when (res) {
-                        is ApiResult.Ok -> onSaved()
-                        is ApiResult.Err -> err = res.message
+                    when (type) {
+                        QuickEntryType.VACATION -> when (val r = CloudApi.addVacation(token, body)) {
+                            is ApiResult.Ok -> onSaved(r.data, null, null); is ApiResult.Err -> err = r.message
+                        }
+                        QuickEntryType.ADVANCE -> when (val r = CloudApi.addAdvance(token, body)) {
+                            is ApiResult.Ok -> onSaved(null, r.data, null); is ApiResult.Err -> err = r.message
+                        }
+                        QuickEntryType.OVERTIME -> when (val r = CloudApi.addOvertime(token, body)) {
+                            is ApiResult.Ok -> onSaved(null, null, r.data); is ApiResult.Err -> err = r.message
+                        }
                     }
                     busy = false
                 }
@@ -133,7 +119,7 @@ fun QuickEntryDialog(
 }
 
 @Composable
-fun LeaveRequestDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit) {
+fun LeaveRequestDialog(token: String, onDismiss: () -> Unit, onSaved: (CloudLeaveRequest) -> Unit) {
     val scope = rememberCoroutineScope()
     var start by remember { mutableStateOf(HrmFmt.todayIso()) }
     var rejoin by remember { mutableStateOf("") }
@@ -146,8 +132,8 @@ fun LeaveRequestDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit
         title = { Text("Request Leave") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(start, { start = it }, label = { Text("Start Date (YYYY-MM-DD) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(rejoin, { rejoin = it }, label = { Text("Expected Rejoin (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                DatePickerField("Start Date *", start, { start = it }, Modifier.fillMaxWidth())
+                DatePickerField("Expected Rejoin", rejoin, { rejoin = it }, Modifier.fillMaxWidth(), allowClear = true)
                 OutlinedTextField(notes, { notes = it }, label = { Text("Reason / Notes") }, modifier = Modifier.fillMaxWidth())
                 if (err != null) Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
@@ -155,13 +141,11 @@ fun LeaveRequestDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
         confirmButton = {
             Button(enabled = !busy, onClick = {
-                if (!HrmFmt.isIsoDate(start)) { err = "Start date must be YYYY-MM-DD."; return@Button }
-                if (rejoin.isNotBlank() && !HrmFmt.isIsoDate(rejoin)) { err = "Rejoin date must be YYYY-MM-DD."; return@Button }
+                if (!HrmFmt.isIsoDate(start)) { err = "Select a valid start date."; return@Button }
                 busy = true; err = null
                 scope.launch {
                     when (val r = CloudApi.submitLeave(token, start, rejoin.ifBlank { null }, notes.ifBlank { null })) {
-                        is ApiResult.Ok -> onSaved()
-                        is ApiResult.Err -> err = r.message
+                        is ApiResult.Ok -> onSaved(r.data); is ApiResult.Err -> err = r.message
                     }
                     busy = false
                 }
@@ -173,7 +157,7 @@ fun LeaveRequestDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit
 @Composable
 fun LeaveDecisionDialog(
     req: CloudLeaveRequest, staffName: String, token: String,
-    onDismiss: () -> Unit, onSaved: () -> Unit
+    onDismiss: () -> Unit, onSaved: (CloudLeaveRequest) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("APPROVED") }
@@ -202,8 +186,7 @@ fun LeaveDecisionDialog(
                 busy = true; err = null
                 scope.launch {
                     when (val r = CloudApi.decideLeave(token, req.id, status, note.ifBlank { null })) {
-                        is ApiResult.Ok -> onSaved()
-                        is ApiResult.Err -> err = r.message
+                        is ApiResult.Ok -> onSaved(r.data); is ApiResult.Err -> err = r.message
                     }
                     busy = false
                 }
@@ -225,8 +208,8 @@ fun ChangePinDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit) {
         title = { Text("Change PIN / Password") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(cur, { cur = it }, label = { Text("Current PIN / Password *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(next, { next = it }, label = { Text("New PIN / Password (min 4) *") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                PasswordTextField(cur, { cur = it }, "Current PIN / Password *", Modifier.fillMaxWidth())
+                PasswordTextField(next, { next = it }, "New PIN / Password (min 4) *", Modifier.fillMaxWidth())
                 if (err != null) Text(err!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -237,8 +220,7 @@ fun ChangePinDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit) {
                 busy = true; err = null
                 scope.launch {
                     when (val r = CloudApi.changePin(token, cur, next)) {
-                        is ApiResult.Ok -> onSaved()
-                        is ApiResult.Err -> err = r.message
+                        is ApiResult.Ok -> onSaved(); is ApiResult.Err -> err = r.message
                     }
                     busy = false
                 }
@@ -250,7 +232,7 @@ fun ChangePinDialog(token: String, onDismiss: () -> Unit, onSaved: () -> Unit) {
 @Composable
 fun CloudCompanySettingsDialog(
     company: CloudCompany, token: String,
-    onDismiss: () -> Unit, onSaved: () -> Unit, onDeleted: () -> Unit
+    onDismiss: () -> Unit, onSaved: (CloudCompany) -> Unit, onDeleted: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(company.companyName) }
@@ -275,31 +257,22 @@ fun CloudCompanySettingsDialog(
                 OutlinedTextField(name, { name = it }, label = { Text("Company Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Currency", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("SAR", "AED", "INR", "USD", "QAR", "KWD", "BHD", "OMR").forEach { c ->
-                        PillOption(c, currency == c) { currency = c }
-                    }
+                    listOf("SAR", "AED", "INR", "USD", "QAR", "KWD", "BHD", "OMR").forEach { c -> PillOption(c, currency == c) { currency = c } }
                 }
                 Text("Weekly Off Day", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("FRIDAY", "SATURDAY", "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY").forEach { d ->
-                        PillOption(d.take(3), offDay == d) { offDay = d }
-                    }
+                    listOf("FRIDAY", "SATURDAY", "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY").forEach { d -> PillOption(d.take(3), offDay == d) { offDay = d } }
                 }
                 Text("Daily Wage Basis", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ACTUAL_MONTH_DAYS", "FIXED_30_DAYS", "WORKING_DAYS_ONLY").forEach { b ->
-                        PillOption(b.replace('_', ' '), basis == b) { basis = b }
-                    }
+                    listOf("ACTUAL_MONTH_DAYS", "FIXED_30_DAYS", "WORKING_DAYS_ONLY").forEach { b -> PillOption(b.replace('_', ' '), basis == b) { basis = b } }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Overtime Enabled")
-                    Switch(otEnabled, { otEnabled = it })
+                    Text("Overtime Enabled"); Switch(otEnabled, { otEnabled = it })
                 }
                 if (otEnabled) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("MULTIPLIER", "FIXED_HOURLY_RATE").forEach { m ->
-                            PillOption(if (m == "MULTIPLIER") "Multiplier" else "Fixed Rate", otMode == m) { otMode = m }
-                        }
+                        listOf("MULTIPLIER", "FIXED_HOURLY_RATE").forEach { m -> PillOption(if (m == "MULTIPLIER") "Multiplier" else "Fixed Rate", otMode == m) { otMode = m } }
                     }
                     OutlinedTextField(stdHours, { stdHours = it }, label = { Text("Standard Daily Hours") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                     if (otMode == "MULTIPLIER") {
@@ -310,9 +283,7 @@ fun CloudCompanySettingsDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 if (!confirmDelete) {
-                    TextButton(enabled = !busy, onClick = { confirmDelete = true }) {
-                        Text("Delete Company Account", color = MaterialTheme.colorScheme.error)
-                    }
+                    TextButton(enabled = !busy, onClick = { confirmDelete = true }) { Text("Delete Company Account", color = MaterialTheme.colorScheme.error) }
                 } else {
                     Text("Deletes all company records permanently.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     Button(
@@ -322,8 +293,7 @@ fun CloudCompanySettingsDialog(
                             busy = true; err = null
                             scope.launch {
                                 when (val r = CloudApi.deleteAccount(token)) {
-                                    is ApiResult.Ok -> onDeleted()
-                                    is ApiResult.Err -> err = r.message
+                                    is ApiResult.Ok -> onDeleted(); is ApiResult.Err -> err = r.message
                                 }
                                 busy = false
                             }
@@ -341,20 +311,16 @@ fun CloudCompanySettingsDialog(
                 busy = true; err = null
                 scope.launch {
                     val body = JSONObject()
-                        .put("companyName", name.trim())
-                        .put("currencyCode", currency)
-                        .put("weeklyOffDay", offDay)
-                        .put("dailyWageBasis", basis)
-                        .put("otEnabled", otEnabled)
-                        .put("otMode", otMode)
+                        .put("companyName", name.trim()).put("currencyCode", currency)
+                        .put("weeklyOffDay", offDay).put("dailyWageBasis", basis)
+                        .put("otEnabled", otEnabled).put("otMode", otMode)
                         .put("standardDailyHours", stdHours.trim().ifBlank { "8" })
                         .put("otMultiplier", otMult.trim().ifBlank { "1.5" })
                         .put("fixedOtHourlyMinor", rateMinor)
                         .put("notificationHour", company.notificationHour)
                         .put("notificationMinute", company.notificationMinute)
                     when (val r = CloudApi.updateCompany(token, body)) {
-                        is ApiResult.Ok -> onSaved()
-                        is ApiResult.Err -> err = r.message
+                        is ApiResult.Ok -> onSaved(r.data); is ApiResult.Err -> err = r.message
                     }
                     busy = false
                 }

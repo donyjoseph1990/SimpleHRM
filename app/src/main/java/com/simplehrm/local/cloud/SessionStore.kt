@@ -33,5 +33,30 @@ class SessionStore(context: Context) {
 
     fun saveCache(raw: String) { prefs.edit().putString("syncCache", raw).apply() }
     fun loadCache(): String? = prefs.getString("syncCache", null)
-    fun clear() { prefs.edit().clear().apply() }
+
+    fun loadDesignations(): Set<String> =
+        prefs.getStringSet("designations", emptySet())?.toSet() ?: emptySet()
+
+    fun addDesignation(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val updated = loadDesignations().toMutableSet()
+        if (updated.none { it.equals(clean, ignoreCase = true) }) {
+            updated.add(clean)
+            prefs.edit().putStringSet("designations", updated).apply()
+        }
+    }
+
+    fun clear() {
+        prefs.edit()
+            .remove("token")
+            .remove("companyCode")
+            .remove("userId")
+            .remove("role")
+            .remove("identifier")
+            .remove("displayName")
+            .remove("staffId")
+            .remove("syncCache")
+            .apply()
+    }
 }
