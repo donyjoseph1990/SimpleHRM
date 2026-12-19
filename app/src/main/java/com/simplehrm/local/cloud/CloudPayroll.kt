@@ -131,7 +131,7 @@ object CloudPayroll {
 
     fun buildPayslipText(row: PayrollRow, companyName: String, currency: String, month: YearMonth): String = buildString {
         appendLine("$companyName — Payslip (${monthTitle(month)})")
-        appendLine("${row.staff.fullName} | ${row.staff.designation} \vert{} Code:${row.staff.employeeCode ?: "-"}")
+        appendLine("${row.staff.fullName} | ${row.staff.designation} | Code: ${row.staff.employeeCode ?: "-"}")
         appendLine("Monthly Salary: ${fmtMoney(row.staff.monthlySalaryMinor, currency)}")
         appendLine("Days: Present ${row.presentDays}, Off ${row.weeklyOffDays}, Vac${row.vacationDays}, Payable ${row.payableDays}/${row.basisDays}")
         appendLine("Earned Salary: ${fmtMoney(row.baseEarnedMinor, currency)}")
@@ -149,7 +149,7 @@ object CloudPayroll {
             appendLine("${r.staff.employeeCode ?: "-"} ${r.staff.fullName}: Earned ${fmtMoney(r.baseEarnedMinor, cur)}, OT${fmtMoney(r.otPayMinor, cur)}, Adv ${fmtMoney(r.advanceMinor, cur)} => Net${fmtMoney(r.netPayMinor, cur)}")
         }
         appendLine()
-        append("TOTAL NET: ${fmtMoney(summary.totalNetMinor, cur)} (Earned${fmtMoney(summary.totalBaseMinor, cur)} | OT ${fmtMoney(summary.totalOtMinor, cur)} \vert{} Adv${fmtMoney(summary.totalAdvanceMinor, cur)})")
+        append("TOTAL NET: ${fmtMoney(summary.totalNetMinor, cur)} (Earned ${fmtMoney(summary.totalBaseMinor, cur)} | OT ${fmtMoney(summary.totalOtMinor, cur)} | Adv ${fmtMoney(summary.totalAdvanceMinor, cur)})")
     }
 
     private fun csvText(raw: String): String {
